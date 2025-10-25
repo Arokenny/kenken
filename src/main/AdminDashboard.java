@@ -1,0 +1,153 @@
+package main;
+
+import config.dbConnect;
+import java.util.Scanner;
+import java.util.List;
+import java.util.Map;
+import main.StaffDashboard; // Kinahanglanon kini kay gigamit nimo sa case 2
+
+public class AdminDashboard {
+    private final Scanner sc;
+    private final dbConnect con;
+
+    // NOTE: Ang Admin user ID wala pa gi-pass sa constructor, busa dili pa makahimo og Audit Log (table_logs)
+    public AdminDashboard(Scanner sc, dbConnect con) {
+        this.sc = sc;
+        this.con = con;
+    }
+
+    public void start() {
+        int choice;
+
+        adminLoop: do {
+            System.out.println("\n==================================");
+            System.out.println(">>> ADMIN DASHBOARD HOME <<<");
+            System.out.println("==================================");
+            System.out.println("1. Manage Staff Accounts (Approval)");
+            System.out.println("2. Manage Inventory Items"); 
+            System.out.println("3. View System Report");
+            System.out.println("4. Logout (Return to Main Menu)");
+            System.out.print("Enter choice: ");
+
+            if (!sc.hasNextInt()) {
+                System.out.println("❌ Invalid input. Please enter a number (1-4).");
+                sc.nextLine(); 
+                continue;
+            }
+            choice = sc.nextInt();
+            sc.nextLine(); 
+
+            switch (choice) {
+                case 1:
+                    manageStaffAccounts();
+                    break;
+                case 2:
+                    System.out.println("\n--- INVENTORY MANAGEMENT (ADMIN VIEW) ---");
+                    // PAGGAMIT SA DUMMY ID (0) para sa Admin sa pag-access sa Staff features
+                    new StaffDashboard(sc, con, 0).start(); 
+                    break;
+                case 3:
+                    viewSystemReport();
+                    break;
+                case 4:
+                    System.out.println("👋 Logging out Admin. Returning to Main Menu.");
+                    break adminLoop; 
+                default:
+                    System.out.println("❌ Invalid choice. Please select 1, 2, 3, or 4.");
+            }
+        } while (true);
+    }
+    
+// ----------------------------------------------------------------------
+    
+    private void manageStaffAccounts() {
+        System.out.println("\n--- MANAGE STAFF ACCOUNTS (PENDING APPROVAL) ---");
+        
+        // Fetch only Staff users with 'Pending' status
+        String sql = "SELECT user_id, user_name, user_email FROM table_user WHERE user_type = 'Staff' AND user_status = 'Pending'";
+        List<Map<String, Object>> staffList = con.fetchRecords(sql);
+        
+        if (staffList.isEmpty()) {
+            System.out.println("✅ No staff accounts are currently Pending for approval.");
+            return;
+        }
+        
+        System.out.println("Staff Users Pending Approval:");
+        System.out.printf("%-5s | %-20s | %s\n", "ID", "NAME", "EMAIL");
+        System.out.println("----------------------------------------------------------");
+        
+        // Find and display staff
+        for (Map<String, Object> staff : staffList) {
+            int id = ((Number) staff.get("user_id")).intValue();
+            String name = staff.get("user_name").toString();
+            String email = staff.get("user_email").toString();
+            
+            System.out.printf("%-5d | %-20s | %s\n", id, name, email);
+        }
+        System.out.println("----------------------------------------------------------");
+        
+        // GI-USAB NA NI GIKAN SA 'Activate' TO 'APPROVE'
+        System.out.print("Enter User ID to APPROVE (or 0 to cancel): "); 
+        if (!sc.hasNextInt()) {
+            System.out.println("❌ Invalid input. Returning to Admin Menu.");
+            sc.nextLine(); 
+            return;
+        }
+        int targetId = sc.nextInt();
+        sc.nextLine(); 
+
+        if (targetId == 0) {
+            System.out.println("Action cancelled.");
+            return;
+        }
+
+        // 1. UPDATE: Gi-usab ang status gikan sa 'Active' ngadto sa 'Approved'
+        String updateSql = "UPDATE table_user SET user_status = 'Approved' WHERE user_id = ? AND user_type = 'Staff' AND user_status = 'Pending'";
+        
+        con.updateRecord(updateSql, targetId); 
+        
+        // 2. Gipangita ang name sa na-approve para sa klaro nga output
+        String nameSql = "SELECT user_name FROM table_user WHERE user_id = ?";
+        List<Map<String, Object>> nameResult = con.fetchRecords(nameSql, targetId);
+        String approvedName = nameResult.isEmpty() ? "Unknown User" : nameResult.get(0).get("user_name").toString();
+
+        // 3. Gi-usab ang output message
+        System.out.println("✅ Successfully Approved Staff Account for: " + approvedName + " (ID: " + targetId + ")");
+        System.out.println("   (The staff can now log in.)");
+        
+        // Ibutang ang LOGGING logic dinhi.
+    }
+    
+// ----------------------------------------------------------------------
+    
+    private void viewSystemReport() {
+        System.out.println("\n--- SYSTEM REPORT SUMMARY ---");
+        
+        // 1. Get total number of items and stock
+        String itemQry = "SELECT COUNT(item_id) AS total_items, SUM(quantity) AS total_stock FROM table_inventory";
+        List<Map<String, Object>> itemResult = con.fetchRecords(itemQry);
+        int totalItems = 0;
+        int totalStock = 0;
+        
+        if (!itemResult.isEmpty() && itemResult.get(0).get("total_items") != null) {
+            totalItems = ((Number) itemResult.get(0).get("total_items")).intValue();
+            
+            Object stockObject = itemResult.get(0).get("total_stock");
+            totalStock = (stockObject instanceof Number) ? ((Number) stockObject).intValue() : 0;
+        }
+
+        // 2. Get total number of users
+        String userQry = "SELECT COUNT(user_id) AS total_users FROM table_user";
+        List<Map<String, Object>> userResult = con.fetchRecords(userQry);
+        int totalUsers = 0;
+        if (!userResult.isEmpty() && userResult.get(0).get("total_users") != null) {
+            totalUsers = ((Number) userResult.get(0).get("total_users")).intValue();
+        }
+        
+        System.out.println("📊 Total Items in Inventory (Unique): " + totalItems);
+        System.out.println("📦 Total Stock Quantity: " + totalStock);
+        System.out.println("👤 Total Registered Users (Admin/Staff): " + totalUsers);
+        
+        System.out.println("\n(Note: This is a high-level summary. Ibutang ang 'View System Logs' dinhi.)");
+    }
+}
